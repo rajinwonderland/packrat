@@ -1,4 +1,7 @@
 //! 2D Hilbert curve order keys for packing.
+//!
+//! Scales a point into a 16-bit grid per axis over an extent, then maps that
+//! grid cell to a 32-bit Hilbert index used to sort leaves before packing.
 
 use crate::index::BBox;
 
@@ -13,8 +16,26 @@ const GRID_MAX: u32 = GRID - 1;
 /// the grid edges. Degenerate extents (zero width and/or height) map that axis
 /// to `0`.
 ///
-/// Coordinates must be finite; callers that feed item centers from validated
-/// bboxes already satisfy this.
+/// # Errors
+///
+/// This function does not return a [`Result`]. Coordinates must be finite.
+/// Callers that feed item centers from bboxes validated by
+/// [`crate::PackedRTreeBuilder::finish`] already satisfy that.
+///
+/// # Complexity
+///
+/// `O(1)` (fixed 16 iterations of the Hilbert rotate step).
+///
+/// # Example
+///
+/// ```
+/// use packrat::{hilbert_xy, BBox};
+///
+/// let extent = BBox::new(0.0, 0.0, 1.0, 1.0);
+/// let a = hilbert_xy(0.0, 0.0, &extent);
+/// let b = hilbert_xy(1.0, 1.0, &extent);
+/// assert_ne!(a, b);
+/// ```
 pub fn hilbert_xy(x: f64, y: f64, extent: &BBox) -> u32 {
     debug_assert!(x.is_finite() && y.is_finite());
     debug_assert!(extent.is_finite());

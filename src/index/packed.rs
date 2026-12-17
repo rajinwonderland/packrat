@@ -1,10 +1,16 @@
 //! Flatbush-style Hilbert-packed R-tree over axis-aligned boxes.
+//!
+//! Build with [`PackedRTreeBuilder`], query with [`PackedRTree::query`] (lazy
+//! iterator) or [`PackedRTree::query_with`] (reused [`QueryScratch`]). The
+//! planned tile pipeline will use `query_with`.
 
 use std::fmt;
 
 use crate::index::hilbert::hilbert_xy;
 
 /// Default number of children (or leaf items) per node.
+///
+/// Kept at 16 until milestone 4 retunes on OSM tile-shaped queries.
 pub const DEFAULT_NODE_SIZE: usize = 16;
 
 /// Stable identifier returned by [`PackedRTreeBuilder::add`] and from queries.
@@ -31,6 +37,9 @@ pub struct BBox {
 
 impl BBox {
     /// Create a box. Does not validate finiteness or ordering.
+    ///
+    /// Prefer validating through [`PackedRTreeBuilder::finish`], which rejects
+    /// NaN and infinities.
     pub fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Self {
         Self {
             min_x,
@@ -121,6 +130,18 @@ pub struct PackedRTreeBuilder {
 
 impl PackedRTreeBuilder {
     /// Create an empty builder.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use packrat::{BBox, PackedRTreeBuilder};
+    ///
+    /// let mut b = PackedRTreeBuilder::new();
+    /// let id = b.add(BBox::new(0.0, 0.0, 1.0, 1.0));
+    /// assert_eq!(id, 0);
+    /// let tree = b.finish(None).unwrap();
+    /// assert_eq!(tree.len(), 1);
+    /// ```
     pub fn new() -> Self {
         Self { items: Vec::new() }
     }
@@ -136,6 +157,10 @@ impl PackedRTreeBuilder {
     ///
     /// Coordinates are not validated here. [`Self::finish`] rejects NaN and
     /// infinities.
+    ///
+    /// # Complexity
+    ///
+    /// Amortized `O(1)`.
     pub fn add(&mut self, bbox: BBox) -> ItemId {
         let id = self.items.len();
         self.items.push(bbox);
@@ -155,6 +180,17 @@ impl PackedRTreeBuilder {
     /// Build a packed R-tree.
     ///
     /// `node_size` defaults to [`DEFAULT_NODE_SIZE`] when `None`. Must be `>= 1`.
+    ///
+    /// # Errors
+    ///
+    /// - [`BuildError::InvalidNodeSize`] if `node_size` is `Some(0)`
+    /// - [`BuildError::NonFiniteCoordinates`] if any item has NaN or infinite
+    ///   coordinates (index is the insertion id)
+    ///
+    /// # Complexity
+    ///
+    /// `O(n log n)` for the Hilbert sort, then `O(n)` to pack leaves and
+    /// parents.
     pub fn finish(self, node_size: Option<usize>) -> Result<PackedRTree, BuildError> {
         let node_size = node_size.unwrap_or(DEFAULT_NODE_SIZE);
         if node_size == 0 {
@@ -307,6 +343,29 @@ impl PackedRTree {
     /// Results are not ordered. The scan uses an explicit stack; it does not
     /// recurse. Prefer [`Self::query_with`] when issuing many queries to reuse
     /// the traversal stack.
+    ///
+    /// # Errors
+    ///
+    /// This method does not fail. Invalid (non-finite) items are rejected at
+    /// [`PackedRTreeBuilder::finish`].
+    ///
+    /// # Complexity
+    ///
+    /// Typical `O(log n + k)` for fanout [`DEFAULT_NODE_SIZE`]. Worst case
+    /// `O(n)` when every item overlaps the query. Each call allocates a fresh
+    /// [`QueryScratch`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use packrat::{BBox, PackedRTreeBuilder};
+    ///
+    /// let mut b = PackedRTreeBuilder::new();
+    /// b.add(BBox::new(0.0, 0.0, 1.0, 1.0));
+    /// let tree = b.finish(None).unwrap();
+    /// // Shared edge counts as a hit.
+    /// assert_eq!(tree.query(BBox::new(1.0, 0.0, 2.0, 1.0)).count(), 1);
+    /// ```
     pub fn query(&self, bbox: BBox) -> QueryIter<'_> {
         QueryIter::new(self, bbox)
     }
@@ -315,6 +374,31 @@ impl PackedRTree {
     ///
     /// Same closed-interval contract as [`Self::query`]. Reuses `scratch` for
     /// the traversal stack so callers can avoid per-query allocation.
+    ///
+    /// # Errors
+    ///
+    /// This method does not fail.
+    ///
+    /// # Complexity
+    ///
+    /// Same as [`Self::query`], without per-call stack allocation when
+    /// `scratch` is reused across queries.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use packrat::{BBox, PackedRTreeBuilder, QueryScratch};
+    ///
+    /// let mut b = PackedRTreeBuilder::new();
+    /// b.add(BBox::new(0.0, 0.0, 1.0, 1.0));
+    /// let tree = b.finish(None).unwrap();
+    /// let mut scratch = QueryScratch::with_capacity(16);
+    /// let mut hits = Vec::new();
+    /// tree.query_with(BBox::new(0.5, 0.5, 0.5, 0.5), &mut scratch, |id| {
+    ///     hits.push(id);
+    /// });
+    /// assert_eq!(hits, vec![0]);
+    /// ```
     pub fn query_with(
         &self,
         bbox: BBox,
@@ -399,6 +483,19 @@ fn compute_levels(num_items: usize, node_size: usize) -> (usize, Vec<usize>) {
 }
 
 /// Reusable traversal stack for [`PackedRTree::query_with`].
+///
+/// Opaque: holds pending node indices and their levels. Clear and refill on
+/// each query. Prefer [`QueryScratch::with_capacity`] when the tree depth or
+/// fanout is known roughly.
+///
+/// # Example
+///
+/// ```
+/// use packrat::QueryScratch;
+///
+/// let scratch = QueryScratch::with_capacity(64);
+/// let _ = scratch;
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct QueryScratch {
     stack: Vec<usize>,
@@ -427,6 +524,7 @@ impl QueryScratch {
 /// Lazy iterator over item ids from [`PackedRTree::query`].
 ///
 /// Shares the same stack-machine core as [`PackedRTree::query_with`].
+/// Yields [`ItemId`] values. Not ordered.
 pub struct QueryIter<'a> {
     tree: &'a PackedRTree,
     bbox: BBox,
