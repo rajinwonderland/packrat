@@ -176,16 +176,17 @@ impl PackedRTreeBuilder {
 /// Nodes are stored level-by-level starting at the leaves. Each node holds up
 /// to `node_size` children (or leaf items). Upper levels are built bottom-up
 /// from Hilbert-sorted leaves.
+///
+/// Box coordinates are interleaved in [`Self`]'s `boxes` buffer as
+/// `[min_x, min_y, max_x, max_y]` per node.
 #[derive(Clone, Debug)]
 pub struct PackedRTree {
     node_size: usize,
     num_items: usize,
-    /// Inclusive end index (into the node arrays) for each level, leaf → root.
+    /// Exclusive end index (node index, not float index) for each level, leaf → root.
     level_bounds: Vec<usize>,
-    min_x: Vec<f64>,
-    min_y: Vec<f64>,
-    max_x: Vec<f64>,
-    max_y: Vec<f64>,
+    /// Interleaved node boxes: 4 floats per node.
+    boxes: Vec<f64>,
     /// Leaf nodes: item id. Internal nodes: index of first child node.
     indices: Vec<usize>,
 }
@@ -198,10 +199,7 @@ impl PackedRTree {
                 node_size,
                 num_items: 0,
                 level_bounds: vec![0],
-                min_x: Vec::new(),
-                min_y: Vec::new(),
-                max_x: Vec::new(),
-                max_y: Vec::new(),
+                boxes: Vec::new(),
                 indices: Vec::new(),
             };
         }
@@ -222,19 +220,17 @@ impl PackedRTree {
         // index of level i (0 = leaves).
         let (num_nodes, level_bounds) = compute_levels(num_items, node_size);
 
-        let mut min_x = vec![0.0; num_nodes];
-        let mut min_y = vec![0.0; num_nodes];
-        let mut max_x = vec![0.0; num_nodes];
-        let mut max_y = vec![0.0; num_nodes];
+        let mut boxes = vec![0.0; num_nodes * 4];
         let mut indices = vec![0usize; num_nodes];
 
         // Fill leaf slots in Hilbert order.
         for (pos, &item_id) in order.iter().enumerate() {
             let b = items[item_id];
-            min_x[pos] = b.min_x;
-            min_y[pos] = b.min_y;
-            max_x[pos] = b.max_x;
-            max_y[pos] = b.max_y;
+            let o = pos * 4;
+            boxes[o] = b.min_x;
+            boxes[o + 1] = b.min_y;
+            boxes[o + 2] = b.max_x;
+            boxes[o + 3] = b.max_y;
             indices[pos] = item_id;
         }
 
@@ -245,24 +241,27 @@ impl PackedRTree {
             let mut i = level_start;
             while i < level_end {
                 let chunk_end = (i + node_size).min(level_end);
+                let base = i * 4;
                 let mut node = BBox {
-                    min_x: min_x[i],
-                    min_y: min_y[i],
-                    max_x: max_x[i],
-                    max_y: max_y[i],
+                    min_x: boxes[base],
+                    min_y: boxes[base + 1],
+                    max_x: boxes[base + 2],
+                    max_y: boxes[base + 3],
                 };
                 for j in (i + 1)..chunk_end {
+                    let o = j * 4;
                     node.expand(&BBox {
-                        min_x: min_x[j],
-                        min_y: min_y[j],
-                        max_x: max_x[j],
-                        max_y: max_y[j],
+                        min_x: boxes[o],
+                        min_y: boxes[o + 1],
+                        max_x: boxes[o + 2],
+                        max_y: boxes[o + 3],
                     });
                 }
-                min_x[parent] = node.min_x;
-                min_y[parent] = node.min_y;
-                max_x[parent] = node.max_x;
-                max_y[parent] = node.max_y;
+                let po = parent * 4;
+                boxes[po] = node.min_x;
+                boxes[po + 1] = node.min_y;
+                boxes[po + 2] = node.max_x;
+                boxes[po + 3] = node.max_y;
                 indices[parent] = i; // first child
                 parent += 1;
                 i = chunk_end;
@@ -274,10 +273,7 @@ impl PackedRTree {
             node_size,
             num_items,
             level_bounds,
-            min_x,
-            min_y,
-            max_x,
-            max_y,
+            boxes,
             indices,
         }
     }
@@ -333,8 +329,11 @@ impl PackedRTree {
 
     fn start_query(&self, scratch: &mut QueryScratch) {
         scratch.stack.clear();
+        scratch.levels.clear();
         if self.num_items > 0 {
-            scratch.stack.push(self.min_x.len() - 1);
+            let root = self.boxes.len() / 4 - 1;
+            scratch.stack.push(root);
+            scratch.levels.push((self.level_bounds.len() - 1) as u8);
         }
     }
 
@@ -342,13 +341,16 @@ impl PackedRTree {
     fn poll_query(&self, scratch: &mut QueryScratch, bbox: BBox) -> Option<ItemId> {
         let leaf_end = self.level_bounds.first().copied().unwrap_or(0);
         while let Some(node) = scratch.stack.pop() {
-            let node_box = BBox {
-                min_x: self.min_x[node],
-                min_y: self.min_y[node],
-                max_x: self.max_x[node],
-                max_y: self.max_y[node],
-            };
-            if !bbox.intersects(&node_box) {
+            let level = scratch.levels.pop().expect("stack/levels stay paired");
+
+            let o = node * 4;
+            let node_chunk = &self.boxes[o..o + 4];
+            // Closed AABB vs interleaved [min_x, min_y, max_x, max_y].
+            if !(bbox.min_x <= node_chunk[2]
+                && node_chunk[0] <= bbox.max_x
+                && bbox.min_y <= node_chunk[3]
+                && node_chunk[1] <= bbox.max_y)
+            {
                 continue;
             }
 
@@ -357,16 +359,25 @@ impl PackedRTree {
             }
 
             let first = self.indices[node];
-            let child_level_end = self
-                .level_bounds
-                .iter()
-                .find(|&&end| end > first)
-                .copied()
-                .unwrap_or(first);
+            let child_level = level - 1;
+            // O(1): child level end from the level pushed with this node.
+            let child_level_end = self.level_bounds[child_level as usize];
             let last = (first + self.node_size).min(child_level_end);
-            for child in (first..last).rev() {
-                scratch.stack.push(child);
+            let child_slice = &self.boxes[first * 4..last * 4];
+
+            let mark = scratch.stack.len();
+            for (i, chunk) in child_slice.chunks_exact(4).enumerate() {
+                if bbox.min_x <= chunk[2]
+                    && chunk[0] <= bbox.max_x
+                    && bbox.min_y <= chunk[3]
+                    && chunk[1] <= bbox.max_y
+                {
+                    scratch.stack.push(first + i);
+                    scratch.levels.push(child_level);
+                }
             }
+            scratch.stack[mark..].reverse();
+            scratch.levels[mark..].reverse();
         }
         None
     }
@@ -391,18 +402,24 @@ fn compute_levels(num_items: usize, node_size: usize) -> (usize, Vec<usize>) {
 #[derive(Clone, Debug, Default)]
 pub struct QueryScratch {
     stack: Vec<usize>,
+    /// Level index for each stacked node (0 = leaf). Kept in lockstep with `stack`.
+    levels: Vec<u8>,
 }
 
 impl QueryScratch {
     /// Empty scratch with no preallocated capacity.
     pub fn new() -> Self {
-        Self { stack: Vec::new() }
+        Self {
+            stack: Vec::new(),
+            levels: Vec::new(),
+        }
     }
 
     /// Scratch with room for `capacity` pending node indices.
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             stack: Vec::with_capacity(capacity),
+            levels: Vec::with_capacity(capacity),
         }
     }
 }
