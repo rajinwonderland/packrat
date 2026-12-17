@@ -1,0 +1,517 @@
+//! Flatbush-style Hilbert-packed R-tree over axis-aligned boxes.
+
+use std::fmt;
+
+use crate::index::hilbert::hilbert_xy;
+
+/// Default number of children (or leaf items) per node.
+pub const DEFAULT_NODE_SIZE: usize = 16;
+
+/// Stable identifier returned by [`PackedRTreeBuilder::add`] and from queries.
+///
+/// Values are assigned in insertion order starting at `0`.
+pub type ItemId = usize;
+
+/// Axis-aligned bounding box in 2D.
+///
+/// Coordinates are stored as `f64`. If a future representation uses lower
+/// precision, minima must be rounded down and maxima rounded up so every
+/// stored box still contains the original.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BBox {
+    /// Minimum x (inclusive).
+    pub min_x: f64,
+    /// Minimum y (inclusive).
+    pub min_y: f64,
+    /// Maximum x (inclusive).
+    pub max_x: f64,
+    /// Maximum y (inclusive).
+    pub max_y: f64,
+}
+
+impl BBox {
+    /// Create a box. Does not validate finiteness or ordering.
+    pub fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Self {
+        Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        }
+    }
+
+    /// Closed-interval AABB overlap.
+    ///
+    /// Returns true when the boxes share any point, including an edge or a
+    /// single corner. Uses exact `f64` comparisons (no epsilon).
+    ///
+    /// Predicate:
+    /// `a.min_x <= b.max_x && b.min_x <= a.max_x` (and the same for `y`).
+    #[inline]
+    pub fn intersects(&self, other: &BBox) -> bool {
+        self.min_x <= other.max_x
+            && other.min_x <= self.max_x
+            && self.min_y <= other.max_y
+            && other.min_y <= self.max_y
+    }
+
+    /// True when every coordinate is finite.
+    #[inline]
+    pub fn is_finite(&self) -> bool {
+        self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
+            && self.max_y.is_finite()
+    }
+
+    #[inline]
+    fn center_x(&self) -> f64 {
+        self.min_x * 0.5 + self.max_x * 0.5
+    }
+
+    #[inline]
+    fn center_y(&self) -> f64 {
+        self.min_y * 0.5 + self.max_y * 0.5
+    }
+
+    #[inline]
+    fn expand(&mut self, other: &BBox) {
+        self.min_x = self.min_x.min(other.min_x);
+        self.min_y = self.min_y.min(other.min_y);
+        self.max_x = self.max_x.max(other.max_x);
+        self.max_y = self.max_y.max(other.max_y);
+    }
+}
+
+/// Errors from validating items during [`PackedRTreeBuilder::finish`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum BuildError {
+    /// An item bbox contained NaN or infinite coordinates.
+    NonFiniteCoordinates {
+        /// Insertion index of the bad item.
+        index: ItemId,
+    },
+    /// `node_size` was zero.
+    InvalidNodeSize {
+        /// The rejected node size.
+        node_size: usize,
+    },
+}
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BuildError::NonFiniteCoordinates { index } => {
+                write!(f, "item {index} has non-finite bbox coordinates")
+            }
+            BuildError::InvalidNodeSize { node_size } => {
+                write!(f, "node_size must be >= 1, got {node_size}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BuildError {}
+
+/// Accumulates bboxes and builds a [`PackedRTree`].
+#[derive(Clone, Debug, Default)]
+pub struct PackedRTreeBuilder {
+    items: Vec<BBox>,
+}
+
+impl PackedRTreeBuilder {
+    /// Create an empty builder.
+    pub fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    /// Create a builder with room for `capacity` items.
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            items: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Append a bbox and return its [`ItemId`] (insertion order).
+    ///
+    /// Coordinates are not validated here. [`Self::finish`] rejects NaN and
+    /// infinities.
+    pub fn add(&mut self, bbox: BBox) -> ItemId {
+        let id = self.items.len();
+        self.items.push(bbox);
+        id
+    }
+
+    /// Number of items added so far.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// True when no items have been added.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Build a packed R-tree.
+    ///
+    /// `node_size` defaults to [`DEFAULT_NODE_SIZE`] when `None`. Must be `>= 1`.
+    pub fn finish(self, node_size: Option<usize>) -> Result<PackedRTree, BuildError> {
+        let node_size = node_size.unwrap_or(DEFAULT_NODE_SIZE);
+        if node_size == 0 {
+            return Err(BuildError::InvalidNodeSize { node_size });
+        }
+
+        for (index, bbox) in self.items.iter().enumerate() {
+            if !bbox.is_finite() {
+                return Err(BuildError::NonFiniteCoordinates { index });
+            }
+        }
+
+        Ok(PackedRTree::build(self.items, node_size))
+    }
+}
+
+/// Flat-array Hilbert-packed R-tree.
+///
+/// Nodes are stored level-by-level starting at the leaves. Each node holds up
+/// to `node_size` children (or leaf items). Upper levels are built bottom-up
+/// from Hilbert-sorted leaves.
+#[derive(Clone, Debug)]
+pub struct PackedRTree {
+    node_size: usize,
+    num_items: usize,
+    /// Inclusive end index (into the node arrays) for each level, leaf → root.
+    level_bounds: Vec<usize>,
+    min_x: Vec<f64>,
+    min_y: Vec<f64>,
+    max_x: Vec<f64>,
+    max_y: Vec<f64>,
+    /// Leaf nodes: item id. Internal nodes: index of first child node.
+    indices: Vec<usize>,
+}
+
+impl PackedRTree {
+    fn build(items: Vec<BBox>, node_size: usize) -> Self {
+        let num_items = items.len();
+        if num_items == 0 {
+            return Self {
+                node_size,
+                num_items: 0,
+                level_bounds: vec![0],
+                min_x: Vec::new(),
+                min_y: Vec::new(),
+                max_x: Vec::new(),
+                max_y: Vec::new(),
+                indices: Vec::new(),
+            };
+        }
+
+        let mut extent = items[0];
+        for bbox in &items[1..] {
+            extent.expand(bbox);
+        }
+
+        let mut order: Vec<usize> = (0..num_items).collect();
+        order.sort_by_cached_key(|&i| {
+            let b = &items[i];
+            hilbert_xy(b.center_x(), b.center_y(), &extent)
+        });
+
+        // Flatbush layout: one node slot per item at the leaf level, then
+        // packed parent nodes above. level_bounds[i] is the exclusive end
+        // index of level i (0 = leaves).
+        let (num_nodes, level_bounds) = compute_levels(num_items, node_size);
+
+        let mut min_x = vec![0.0; num_nodes];
+        let mut min_y = vec![0.0; num_nodes];
+        let mut max_x = vec![0.0; num_nodes];
+        let mut max_y = vec![0.0; num_nodes];
+        let mut indices = vec![0usize; num_nodes];
+
+        // Fill leaf slots in Hilbert order.
+        for (pos, &item_id) in order.iter().enumerate() {
+            let b = items[item_id];
+            min_x[pos] = b.min_x;
+            min_y[pos] = b.min_y;
+            max_x[pos] = b.max_x;
+            max_y[pos] = b.max_y;
+            indices[pos] = item_id;
+        }
+
+        // Bottom-up: each parent unions up to node_size children.
+        let mut level_start = 0usize;
+        for &level_end in &level_bounds[..level_bounds.len().saturating_sub(1)] {
+            let mut parent = level_end;
+            let mut i = level_start;
+            while i < level_end {
+                let chunk_end = (i + node_size).min(level_end);
+                let mut node = BBox {
+                    min_x: min_x[i],
+                    min_y: min_y[i],
+                    max_x: max_x[i],
+                    max_y: max_y[i],
+                };
+                for j in (i + 1)..chunk_end {
+                    node.expand(&BBox {
+                        min_x: min_x[j],
+                        min_y: min_y[j],
+                        max_x: max_x[j],
+                        max_y: max_y[j],
+                    });
+                }
+                min_x[parent] = node.min_x;
+                min_y[parent] = node.min_y;
+                max_x[parent] = node.max_x;
+                max_y[parent] = node.max_y;
+                indices[parent] = i; // first child
+                parent += 1;
+                i = chunk_end;
+            }
+            level_start = level_end;
+        }
+
+        Self {
+            node_size,
+            num_items,
+            level_bounds,
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            indices,
+        }
+    }
+
+    /// Number of indexed items.
+    pub fn len(&self) -> usize {
+        self.num_items
+    }
+
+    /// True when the tree has no items.
+    pub fn is_empty(&self) -> bool {
+        self.num_items == 0
+    }
+
+    /// Node size used when packing.
+    pub fn node_size(&self) -> usize {
+        self.node_size
+    }
+
+    /// Query items whose bboxes intersect `bbox`.
+    ///
+    /// Overlap uses **closed intervals**: a hit occurs when
+    /// `query.min_x <= item.max_x && item.min_x <= query.max_x` (and the same
+    /// for `y`). Sharing only an edge or a corner counts. Comparisons are
+    /// exact `f64` equality/order checks with no epsilon.
+    ///
+    /// Degenerate query boxes (points, zero-width or zero-height segments) are
+    /// valid. Inverted query boxes (`min > max` on an axis) yield no hits
+    /// against finite, ordered item boxes.
+    ///
+    /// Results are not ordered. The scan uses an explicit stack; it does not
+    /// recurse. Prefer [`Self::query_with`] when issuing many queries to reuse
+    /// the traversal stack.
+    pub fn query(&self, bbox: BBox) -> QueryIter<'_> {
+        QueryIter::new(self, bbox)
+    }
+
+    /// Query intersecting items, invoking `f` for each hit.
+    ///
+    /// Same closed-interval contract as [`Self::query`]. Reuses `scratch` for
+    /// the traversal stack so callers can avoid per-query allocation.
+    pub fn query_with(
+        &self,
+        bbox: BBox,
+        scratch: &mut QueryScratch,
+        mut f: impl FnMut(ItemId),
+    ) {
+        self.start_query(scratch);
+        while let Some(id) = self.poll_query(scratch, bbox) {
+            f(id);
+        }
+    }
+
+    fn start_query(&self, scratch: &mut QueryScratch) {
+        scratch.stack.clear();
+        if self.num_items > 0 {
+            scratch.stack.push(self.min_x.len() - 1);
+        }
+    }
+
+    /// Advance the shared stack machine by one hit (or exhaustion).
+    fn poll_query(&self, scratch: &mut QueryScratch, bbox: BBox) -> Option<ItemId> {
+        let leaf_end = self.level_bounds.first().copied().unwrap_or(0);
+        while let Some(node) = scratch.stack.pop() {
+            let node_box = BBox {
+                min_x: self.min_x[node],
+                min_y: self.min_y[node],
+                max_x: self.max_x[node],
+                max_y: self.max_y[node],
+            };
+            if !bbox.intersects(&node_box) {
+                continue;
+            }
+
+            if node < leaf_end {
+                return Some(self.indices[node]);
+            }
+
+            let first = self.indices[node];
+            let child_level_end = self
+                .level_bounds
+                .iter()
+                .find(|&&end| end > first)
+                .copied()
+                .unwrap_or(first);
+            let last = (first + self.node_size).min(child_level_end);
+            for child in (first..last).rev() {
+                scratch.stack.push(child);
+            }
+        }
+        None
+    }
+}
+
+fn compute_levels(num_items: usize, node_size: usize) -> (usize, Vec<usize>) {
+    let mut level_bounds = Vec::new();
+    let mut n = num_items;
+    let mut total = 0usize;
+    loop {
+        total += n;
+        level_bounds.push(total);
+        if n <= 1 {
+            break;
+        }
+        n = (n + node_size - 1) / node_size;
+    }
+    (total, level_bounds)
+}
+
+/// Reusable traversal stack for [`PackedRTree::query_with`].
+#[derive(Clone, Debug, Default)]
+pub struct QueryScratch {
+    stack: Vec<usize>,
+}
+
+impl QueryScratch {
+    /// Empty scratch with no preallocated capacity.
+    pub fn new() -> Self {
+        Self { stack: Vec::new() }
+    }
+
+    /// Scratch with room for `capacity` pending node indices.
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            stack: Vec::with_capacity(capacity),
+        }
+    }
+}
+
+/// Lazy iterator over item ids from [`PackedRTree::query`].
+///
+/// Shares the same stack-machine core as [`PackedRTree::query_with`].
+pub struct QueryIter<'a> {
+    tree: &'a PackedRTree,
+    bbox: BBox,
+    scratch: QueryScratch,
+}
+
+impl<'a> QueryIter<'a> {
+    fn new(tree: &'a PackedRTree, bbox: BBox) -> Self {
+        let mut scratch = QueryScratch::new();
+        tree.start_query(&mut scratch);
+        Self {
+            tree,
+            bbox,
+            scratch,
+        }
+    }
+}
+
+impl Iterator for QueryIter<'_> {
+    type Item = ItemId;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.tree.poll_query(&mut self.scratch, self.bbox)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_tree_queries_empty() {
+        let tree = PackedRTreeBuilder::new().finish(None).unwrap();
+        assert!(tree.is_empty());
+        assert_eq!(tree.query(BBox::new(0.0, 0.0, 1.0, 1.0)).count(), 0);
+    }
+
+    #[test]
+    fn single_item_hit_and_miss() {
+        let mut b = PackedRTreeBuilder::new();
+        let id = b.add(BBox::new(0.0, 0.0, 1.0, 1.0));
+        let tree = b.finish(Some(16)).unwrap();
+        assert_eq!(tree.query(BBox::new(0.5, 0.5, 0.5, 0.5)).collect::<Vec<_>>(), vec![id]);
+        assert_eq!(tree.query(BBox::new(2.0, 2.0, 3.0, 3.0)).count(), 0);
+    }
+
+    #[test]
+    fn edge_and_corner_contact_count() {
+        let mut b = PackedRTreeBuilder::new();
+        b.add(BBox::new(0.0, 0.0, 1.0, 1.0));
+        let tree = b.finish(None).unwrap();
+        // Shared edge
+        assert_eq!(tree.query(BBox::new(1.0, 0.25, 2.0, 0.75)).count(), 1);
+        // Shared corner
+        assert_eq!(tree.query(BBox::new(1.0, 1.0, 2.0, 2.0)).count(), 1);
+    }
+
+    #[test]
+    fn rejects_nan() {
+        let mut b = PackedRTreeBuilder::new();
+        b.add(BBox::new(f64::NAN, 0.0, 1.0, 1.0));
+        assert!(matches!(
+            b.finish(None),
+            Err(BuildError::NonFiniteCoordinates { index: 0 })
+        ));
+    }
+
+    #[test]
+    fn rejects_zero_node_size() {
+        let err = PackedRTreeBuilder::new().finish(Some(0)).unwrap_err();
+        assert_eq!(err, BuildError::InvalidNodeSize { node_size: 0 });
+    }
+
+    #[test]
+    fn intersects_predicate_closed() {
+        let a = BBox::new(0.0, 0.0, 1.0, 1.0);
+        let edge = BBox::new(1.0, 0.0, 2.0, 1.0);
+        let corner = BBox::new(1.0, 1.0, 2.0, 2.0);
+        let miss = BBox::new(1.0 + f64::EPSILON, 0.0, 2.0, 1.0);
+        assert!(a.intersects(&edge));
+        assert!(a.intersects(&corner));
+        assert!(!a.intersects(&miss));
+    }
+
+    #[test]
+    fn query_and_query_with_same_hits() {
+        let mut b = PackedRTreeBuilder::new();
+        for i in 0..64 {
+            let x = f64::from(i);
+            b.add(BBox::new(x, x, x + 1.0, x + 1.0));
+        }
+        let tree = b.finish(Some(8)).unwrap();
+        let q = BBox::new(10.0, 10.0, 20.0, 20.0);
+
+        let mut from_iter: Vec<_> = tree.query(q).collect();
+        from_iter.sort_unstable();
+
+        let mut from_with = Vec::new();
+        let mut scratch = QueryScratch::with_capacity(64);
+        tree.query_with(q, &mut scratch, |id| from_with.push(id));
+        from_with.sort_unstable();
+
+        assert_eq!(from_iter, from_with);
+    }
+}

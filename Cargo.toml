@@ -1,0 +1,28 @@
+[package]
+name = "packrat"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+description = "Vector tile server with a hand-built Hilbert-packed R-tree and MVT encoder"
+license = "MIT"
+readme = "README.md"
+
+[lib]
+name = "packrat"
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+criterion = "0.5"
+proptest = "1"
+rstar = "0.12"
+
+[[bench]]
+name = "index"
+harness = false
+
+[profile.bench]
+lto = true
+codegen-units = 1
+debug = true
