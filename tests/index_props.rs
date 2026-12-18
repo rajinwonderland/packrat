@@ -6,10 +6,7 @@ use proptest::test_runner::Config;
 use std::collections::BTreeSet;
 
 fn closed_intersects(a: &BBox, b: &BBox) -> bool {
-    a.min_x <= b.max_x
-        && b.min_x <= a.max_x
-        && a.min_y <= b.max_y
-        && b.min_y <= a.max_y
+    a.min_x <= b.max_x && b.min_x <= a.max_x && a.min_y <= b.max_y && b.min_y <= a.max_y
 }
 
 fn brute_force(items: &[BBox], query: BBox) -> BTreeSet<usize> {
@@ -26,11 +23,7 @@ fn query_set(tree: &PackedRTree, query: BBox) -> BTreeSet<usize> {
 
 /// Finite coordinate in a modest world extent.
 fn coord() -> impl Strategy<Value = f64> {
-    prop_oneof![
-        -1_000.0..1_000.0_f64,
-        Just(0.0),
-        -1.0..1.0_f64,
-    ]
+    prop_oneof![-1_000.0..1_000.0_f64, Just(0.0), -1.0..1.0_f64,]
 }
 
 fn ordered_pair() -> impl Strategy<Value = (f64, f64)> {

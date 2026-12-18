@@ -94,11 +94,7 @@ fn rstar_hits(tree: &RTree<RstarItem>, q: BBox) -> BTreeSet<ItemId> {
 }
 
 /// Assert packrat (both APIs) and rstar return identical sorted hit sets.
-fn assert_identical_hit_sets(
-    packrat: &PackedRTree,
-    rstar: &RTree<RstarItem>,
-    queries: &[BBox],
-) {
+fn assert_identical_hit_sets(packrat: &PackedRTree, rstar: &RTree<RstarItem>, queries: &[BBox]) {
     let mut scratch = QueryScratch::with_capacity(64);
     for (i, &q) in queries.iter().enumerate() {
         let a = packrat_hits_query(packrat, q);
@@ -154,9 +150,13 @@ fn bench_build(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("packrat_ns16", n), &items, |b, items| {
             b.iter(|| black_box(build_packrat(black_box(items), 16)));
         });
-        group.bench_with_input(BenchmarkId::new("rstar_bulk_load", n), &items, |b, items| {
-            b.iter(|| black_box(build_rstar(black_box(items))));
-        });
+        group.bench_with_input(
+            BenchmarkId::new("rstar_bulk_load", n),
+            &items,
+            |b, items| {
+                b.iter(|| black_box(build_rstar(black_box(items))));
+            },
+        );
     }
     group.finish();
 }
@@ -174,25 +174,15 @@ fn bench_query_vs_rstar(c: &mut Criterion) {
         eprintln!("index_query n={n}: mean hits/query = {mean:.3} (256 queries, side=100)");
 
         group.throughput(Throughput::Elements(queries.len() as u64));
-        group.bench_with_input(
-            BenchmarkId::new("packrat_query", n),
-            &packrat,
-            |b, tree| {
-                b.iter(|| black_box(query_packrat_iter(tree, black_box(&queries))));
-            },
-        );
+        group.bench_with_input(BenchmarkId::new("packrat_query", n), &packrat, |b, tree| {
+            b.iter(|| black_box(query_packrat_iter(tree, black_box(&queries))));
+        });
         group.bench_with_input(
             BenchmarkId::new("packrat_query_with", n),
             &packrat,
             |b, tree| {
                 let mut scratch = QueryScratch::with_capacity(64);
-                b.iter(|| {
-                    black_box(query_packrat_with(
-                        tree,
-                        black_box(&queries),
-                        &mut scratch,
-                    ))
-                });
+                b.iter(|| black_box(query_packrat_with(tree, black_box(&queries), &mut scratch)));
             },
         );
         group.bench_with_input(BenchmarkId::new("rstar", n), &rstar, |b, tree| {

@@ -1,5 +1,5 @@
 {
-  "git_sha": "9179476a9abf3af6690703e8124044f18756a224",
+  "git_sha": "5b6d524229d03c45cd56453cbc4cb5e0e1e5a117",
   "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
   "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
   "hardware": {

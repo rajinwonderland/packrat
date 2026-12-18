@@ -399,12 +399,7 @@ impl PackedRTree {
     /// });
     /// assert_eq!(hits, vec![0]);
     /// ```
-    pub fn query_with(
-        &self,
-        bbox: BBox,
-        scratch: &mut QueryScratch,
-        mut f: impl FnMut(ItemId),
-    ) {
+    pub fn query_with(&self, bbox: BBox, scratch: &mut QueryScratch, mut f: impl FnMut(ItemId)) {
         self.start_query(scratch);
         while let Some(id) = self.poll_query(scratch, bbox) {
             f(id);
@@ -448,9 +443,12 @@ impl PackedRTree {
             let child_level_end = self.level_bounds[child_level as usize];
             let last = (first + self.node_size).min(child_level_end);
             let child_slice = &self.boxes[first * 4..last * 4];
+            // Boxes are always stored as 4 f64s, so the tail must be empty.
+            let (chunks, rest) = child_slice.as_chunks::<4>();
+            debug_assert!(rest.is_empty());
 
             let mark = scratch.stack.len();
-            for (i, chunk) in child_slice.chunks_exact(4).enumerate() {
+            for (i, chunk) in chunks.iter().enumerate() {
                 if bbox.min_x <= chunk[2]
                     && chunk[0] <= bbox.max_x
                     && bbox.min_y <= chunk[3]
@@ -477,7 +475,7 @@ fn compute_levels(num_items: usize, node_size: usize) -> (usize, Vec<usize>) {
         if n <= 1 {
             break;
         }
-        n = (n + node_size - 1) / node_size;
+        n = n.div_ceil(node_size);
     }
     (total, level_bounds)
 }
@@ -567,7 +565,11 @@ mod tests {
         let mut b = PackedRTreeBuilder::new();
         let id = b.add(BBox::new(0.0, 0.0, 1.0, 1.0));
         let tree = b.finish(Some(16)).unwrap();
-        assert_eq!(tree.query(BBox::new(0.5, 0.5, 0.5, 0.5)).collect::<Vec<_>>(), vec![id]);
+        assert_eq!(
+            tree.query(BBox::new(0.5, 0.5, 0.5, 0.5))
+                .collect::<Vec<_>>(),
+            vec![id]
+        );
         assert_eq!(tree.query(BBox::new(2.0, 2.0, 3.0, 3.0)).count(), 0);
     }
 

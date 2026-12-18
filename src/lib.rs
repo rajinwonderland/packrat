@@ -29,6 +29,6 @@
 pub mod index;
 
 pub use index::{
-    hilbert_xy, BBox, BuildError, ItemId, PackedRTree, PackedRTreeBuilder, QueryIter,
-    QueryScratch, DEFAULT_NODE_SIZE,
+    hilbert_xy, BBox, BuildError, ItemId, PackedRTree, PackedRTreeBuilder, QueryIter, QueryScratch,
+    DEFAULT_NODE_SIZE,
 };

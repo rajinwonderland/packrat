@@ -94,15 +94,10 @@ mod tests {
     #[test]
     fn corners_are_distinct() {
         let e = unit_extent();
-        let keys: Vec<u32> = [
-            (0.0, 0.0),
-            (1.0, 0.0),
-            (0.0, 1.0),
-            (1.0, 1.0),
-        ]
-        .into_iter()
-        .map(|(x, y)| hilbert_xy(x, y, &e))
-        .collect();
+        let keys: Vec<u32> = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+            .into_iter()
+            .map(|(x, y)| hilbert_xy(x, y, &e))
+            .collect();
         let mut sorted = keys.clone();
         sorted.sort_unstable();
         sorted.dedup();
