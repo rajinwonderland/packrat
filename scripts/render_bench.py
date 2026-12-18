@@ -143,6 +143,13 @@ def format_cell(stat: dict | None) -> str:
     return f"{mean} (95% CI {lo} .. {hi})"
 
 
+def format_ratio(packrat: dict | None, rstar: dict | None) -> str:
+    """rstar mean / packrat mean. Above 1.00 means packrat is faster."""
+    if packrat is None or rstar is None or packrat["point_ns"] == 0:
+        return "_missing (run cargo bench)_"
+    return f"{rstar['point_ns'] / packrat['point_ns']:.2f}×"
+
+
 def replace_block(text: str, start: str, end: str, body: str) -> str:
     if start not in text or end not in text:
         raise SystemExit(f"missing markers {start!r} .. {end!r}")
@@ -157,9 +164,10 @@ def render_micro_table(found: dict[str, Path]) -> str:
         "",
         "Times are Criterion means with 95% confidence intervals. Packrat build uses node size 16.",
         "rstar build uses `RTree::bulk_load`. Query rows time a batch of 256 seeded boxes.",
+        "`vs rstar` is the rstar mean divided by the packrat mean from this same run. Above 1.00 means packrat is faster.",
         "",
-        "| Items | Build packrat | Build rstar bulk_load | Query packrat `query` | Query packrat `query_with` | Query rstar |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Items | Build vs rstar | `query` vs rstar | `query_with` vs rstar | Build packrat | Build rstar bulk_load | Query packrat `query` | Query packrat `query_with` | Query rstar |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for n in ("100000", "1000000"):
         label = "100k" if n == "100000" else "1M"
@@ -179,6 +187,9 @@ def render_micro_table(found: dict[str, Path]) -> str:
             + " | ".join(
                 [
                     label,
+                    format_ratio(build_p, build_r),
+                    format_ratio(q, qr),
+                    format_ratio(qw, qr),
                     format_cell(build_p),
                     format_cell(build_r),
                     format_cell(q),
@@ -196,18 +207,30 @@ def render_node_size_table(found: dict[str, Path]) -> str:
         "Rendered from Criterion. 1M items. 256 seeded queries per set.",
         "Small set targets about 1 hit. Medium set targets about 100 hits.",
         "Measured means are printed by the bench harness at run time.",
+        "`vs rstar` is the rstar mean divided by the packrat mean from this same run. Above 1.00 means packrat is faster.",
+        "Build has no rstar baseline in this matrix.",
         "",
-        "| Node size | Build | `query` small | `query_with` small | `query` medium | `query_with` medium |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Node size | `query` small vs rstar | `query_with` small vs rstar | `query` medium vs rstar | `query_with` medium vs rstar | Build | `query` small | `query_with` small | `query` medium | `query_with` medium |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
+    rstar_small = load_mean("index_query_node_size/rstar_small", found)
+    rstar_medium = load_mean("index_query_node_size/rstar_medium", found)
     for ns in ("4", "8", "16", "32"):
+        q_small = load_mean(f"index_query_node_size/query_small/{ns}", found)
+        qw_small = load_mean(f"index_query_node_size/query_with_small/{ns}", found)
+        q_medium = load_mean(f"index_query_node_size/query_medium/{ns}", found)
+        qw_medium = load_mean(f"index_query_node_size/query_with_medium/{ns}", found)
         row = [
             ns,
+            format_ratio(q_small, rstar_small),
+            format_ratio(qw_small, rstar_small),
+            format_ratio(q_medium, rstar_medium),
+            format_ratio(qw_medium, rstar_medium),
             format_cell(load_mean(f"index_build_node_size/{ns}", found)),
-            format_cell(load_mean(f"index_query_node_size/query_small/{ns}", found)),
-            format_cell(load_mean(f"index_query_node_size/query_with_small/{ns}", found)),
-            format_cell(load_mean(f"index_query_node_size/query_medium/{ns}", found)),
-            format_cell(load_mean(f"index_query_node_size/query_with_medium/{ns}", found)),
+            format_cell(q_small),
+            format_cell(qw_small),
+            format_cell(q_medium),
+            format_cell(qw_medium),
         ]
         lines.append("| " + " | ".join(row) + " |")
     lines.extend(

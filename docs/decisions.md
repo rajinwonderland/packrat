@@ -24,7 +24,7 @@ Dated log of choices so far. Each entry is the decision, why, and what backed it
 
 **Reason.** Uniform random boxes are not the tile workload. I want the choice driven by the OSM extract and tile-shaped queries.
 
-**Evidence.** Micro matrix favored 8 on synthetic data, but that workload is preliminary only.
+**Evidence.** The 2026-12-18 single-run matrix favors 8. It ties 16 on medium `query_with` (within 1%), is about 29% faster on small `query_with`, and build time is the same. That is still synthetic data, so the default stays 16 until milestone 4 on the real OSM extract.
 
 ## 2026-12-17 Toolchain pin
 

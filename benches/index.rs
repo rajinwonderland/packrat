@@ -6,6 +6,7 @@ use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criteri
 use packrat::{BBox, ItemId, PackedRTree, PackedRTreeBuilder, QueryScratch};
 use rstar::{RTree, RTreeObject, AABB};
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 #[derive(Clone)]
 struct RstarItem {
@@ -239,6 +240,16 @@ fn bench_node_size_matrix(c: &mut Criterion) {
         assert_identical_hit_sets(&tree, &rstar, &medium);
 
         for (label, queries) in [("small", &small[..]), ("medium", &medium[..])] {
+            // Small queries are short. The default 5s window left their CI wider
+            // than 3%, and the noise is between samples, so these benches take
+            // 200 samples over 240s.
+            if label == "small" {
+                query_group.measurement_time(Duration::from_secs(240));
+                query_group.sample_size(200);
+            } else {
+                query_group.measurement_time(Duration::from_secs(5));
+                query_group.sample_size(100);
+            }
             query_group.throughput(Throughput::Elements(queries.len() as u64));
             query_group.bench_with_input(
                 BenchmarkId::new(format!("query_{label}"), ns),

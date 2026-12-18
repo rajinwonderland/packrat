@@ -68,18 +68,20 @@ Edge and corner contact count. Comparisons are exact `f64` with no epsilon. I wa
 Rendered from Criterion. 1M items. 256 seeded queries per set.
 Small set targets about 1 hit. Medium set targets about 100 hits.
 Measured means are printed by the bench harness at run time.
+`vs rstar` is the rstar mean divided by the packrat mean from this same run. Above 1.00 means packrat is faster.
+Build has no rstar baseline in this matrix.
 
-| Node size | Build | `query` small | `query_with` small | `query` medium | `query_with` medium |
-| --- | --- | --- | --- | --- | --- |
-| 4 | 67.425 ms (95% CI 67.225 ms .. 67.680 ms) | 59.58 µs (95% CI 58.88 µs .. 60.38 µs) | 41.75 µs (95% CI 40.48 µs .. 43.22 µs) | 485.82 µs (95% CI 484.50 µs .. 487.27 µs) | 431.05 µs (95% CI 429.94 µs .. 432.36 µs) |
-| 8 | 66.560 ms (95% CI 66.499 ms .. 66.642 ms) | 56.91 µs (95% CI 56.40 µs .. 57.48 µs) | 42.51 µs (95% CI 41.47 µs .. 43.69 µs) | 461.72 µs (95% CI 459.31 µs .. 464.35 µs) | 397.29 µs (95% CI 395.37 µs .. 399.40 µs) |
-| 16 | 66.156 ms (95% CI 66.005 ms .. 66.394 ms) | 77.04 µs (95% CI 75.01 µs .. 79.25 µs) | 55.67 µs (95% CI 53.98 µs .. 57.55 µs) | 476.83 µs (95% CI 475.71 µs .. 478.01 µs) | 395.57 µs (95% CI 393.98 µs .. 397.29 µs) |
-| 32 | 65.925 ms (95% CI 65.842 ms .. 66.026 ms) | 93.61 µs (95% CI 92.79 µs .. 94.48 µs) | 76.93 µs (95% CI 75.57 µs .. 78.41 µs) | 510.61 µs (95% CI 503.00 µs .. 520.11 µs) | 411.53 µs (95% CI 409.05 µs .. 414.32 µs) |
+| Node size | `query` small vs rstar | `query_with` small vs rstar | `query` medium vs rstar | `query_with` medium vs rstar | Build | `query` small | `query_with` small | `query` medium | `query_with` medium |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | 1.24× | 1.94× | 0.92× | 1.05× | 67.368 ms (95% CI 67.292 ms .. 67.451 ms) | 59.97 µs (95% CI 59.46 µs .. 60.52 µs) | 38.39 µs (95% CI 37.84 µs .. 38.98 µs) | 485.82 µs (95% CI 484.49 µs .. 487.36 µs) | 426.38 µs (95% CI 424.38 µs .. 428.65 µs) |
+| 8 | 1.25× | 1.86× | 0.98× | 1.12× | 66.664 ms (95% CI 66.415 ms .. 67.084 ms) | 59.59 µs (95% CI 58.80 µs .. 60.40 µs) | 40.09 µs (95% CI 39.22 µs .. 40.97 µs) | 453.66 µs (95% CI 451.97 µs .. 455.53 µs) | 397.61 µs (95% CI 394.89 µs .. 401.17 µs) |
+| 16 | 1.04× | 1.32× | 0.93× | 1.13× | 65.973 ms (95% CI 65.881 ms .. 66.080 ms) | 71.97 µs (95% CI 71.18 µs .. 72.80 µs) | 56.40 µs (95% CI 55.50 µs .. 57.36 µs) | 479.45 µs (95% CI 478.02 µs .. 480.85 µs) | 393.68 µs (95% CI 393.05 µs .. 394.32 µs) |
+| 32 | 0.81× | 0.93× | 0.89× | 1.12× | 66.005 ms (95% CI 65.879 ms .. 66.160 ms) | 92.64 µs (95% CI 92.02 µs .. 93.28 µs) | 79.87 µs (95% CI 79.06 µs .. 80.69 µs) | 502.60 µs (95% CI 499.58 µs .. 506.59 µs) | 399.94 µs (95% CI 398.12 µs .. 401.97 µs) |
 
 | Baseline | Time |
 | --- | --- |
-| rstar small | 77.16 µs (95% CI 76.83 µs .. 77.50 µs) |
-| rstar medium | 443.23 µs (95% CI 440.65 µs .. 446.27 µs) |
+| rstar small | 74.60 µs (95% CI 74.33 µs .. 74.91 µs) |
+| rstar medium | 445.96 µs (95% CI 444.56 µs .. 447.61 µs) |
 <!-- bench:node_size:end -->
 
 Default node size stays 16 until milestone 4, when I will rerun this matrix on the OSM extract with tile-shaped queries.

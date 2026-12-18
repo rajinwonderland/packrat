@@ -29,4 +29,4 @@ python3 scripts/render_bench.py
 
 ## Why final numbers need Linux
 
-These micro numbers come from a laptop. Milestone 4 will pin a Linux host with the same Docker CPU and memory limits for packrat, Martin (cache off), and direct `ST_AsMVT`, with the load generator on separate cores. That is the table I will treat as the public result.
+These micro numbers come from a laptop. Absolute times on the laptop drift 10 to 30% between sessions, so only same-run comparisons are meaningful. Final numbers will come from a pinned Linux host in milestone 4, with the same Docker CPU and memory limits for packrat, Martin (cache off), and direct `ST_AsMVT`, and with the load generator on separate cores.

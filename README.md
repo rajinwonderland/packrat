@@ -9,13 +9,14 @@ Rust vector tile server with a hand-built Hilbert-packed R-tree and from-scratch
 
 Times are Criterion means with 95% confidence intervals. Packrat build uses node size 16.
 rstar build uses `RTree::bulk_load`. Query rows time a batch of 256 seeded boxes.
+`vs rstar` is the rstar mean divided by the packrat mean from this same run. Above 1.00 means packrat is faster.
 
-| Items | Build packrat | Build rstar bulk_load | Query packrat `query` | Query packrat `query_with` | Query rstar |
-| --- | --- | --- | --- | --- | --- |
-| 100k | 5.859 ms (95% CI 5.843 ms .. 5.876 ms) | 11.247 ms (95% CI 11.215 ms .. 11.282 ms) | 44.27 µs (95% CI 43.83 µs .. 44.85 µs) | 25.85 µs (95% CI 25.52 µs .. 26.29 µs) | 52.37 µs (95% CI 52.17 µs .. 52.63 µs) |
-| 1M | 66.118 ms (95% CI 66.028 ms .. 66.225 ms) | 126.595 ms (95% CI 126.246 ms .. 127.134 ms) | 79.37 µs (95% CI 78.22 µs .. 80.63 µs) | 69.51 µs (95% CI 66.98 µs .. 72.16 µs) | 85.61 µs (95% CI 84.83 µs .. 86.51 µs) |
+| Items | Build vs rstar | `query` vs rstar | `query_with` vs rstar | Build packrat | Build rstar bulk_load | Query packrat `query` | Query packrat `query_with` | Query rstar |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 100k | 1.92× | 1.18× | 1.99× | 5.872 ms (95% CI 5.848 ms .. 5.902 ms) | 11.278 ms (95% CI 11.255 ms .. 11.301 ms) | 44.12 µs (95% CI 43.94 µs .. 44.40 µs) | 26.09 µs (95% CI 25.50 µs .. 26.85 µs) | 51.85 µs (95% CI 51.63 µs .. 52.11 µs) |
+| 1M | 1.90× | 1.04× | 1.40× | 67.850 ms (95% CI 67.681 ms .. 68.029 ms) | 128.738 ms (95% CI 128.622 ms .. 128.870 ms) | 82.68 µs (95% CI 80.80 µs .. 84.72 µs) | 61.12 µs (95% CI 60.09 µs .. 62.29 µs) | 85.85 µs (95% CI 84.73 µs .. 87.10 µs) |
 
-Host: Apple M1 Pro, 16.0 GiB, 10 logical CPUs, macOS 27.0 (arm64). rustc: rustc 1.100.1 (20ddd0171 2026-11-25). git: `10d13a3f691e`.
+Host: Apple M1 Pro, 16.0 GiB, 10 logical CPUs, macOS 27.0 (arm64). rustc: rustc 1.100.1 (20ddd0171 2026-11-25). git: `f8634020d791`.
 
 Reproduce:
 
