@@ -12,10 +12,10 @@ rstar build uses `RTree::bulk_load`. Query rows time a batch of 256 seeded boxes
 
 | Items | Build packrat | Build rstar bulk_load | Query packrat `query` | Query packrat `query_with` | Query rstar |
 | --- | --- | --- | --- | --- | --- |
-| 100k | 5.977 ms (95% CI 5.952 ms .. 6.002 ms) | 11.991 ms (95% CI 11.761 ms .. 12.317 ms) | 60.26 µs (95% CI 59.08 µs .. 61.49 µs) | 35.07 µs (95% CI 34.39 µs .. 35.83 µs) | 51.95 µs (95% CI 51.84 µs .. 52.07 µs) |
-| 1M | 70.011 ms (95% CI 68.259 ms .. 72.061 ms) | 130.262 ms (95% CI 129.138 ms .. 132.141 ms) | 97.16 µs (95% CI 96.19 µs .. 98.29 µs) | 77.05 µs (95% CI 76.28 µs .. 77.93 µs) | 87.64 µs (95% CI 86.33 µs .. 89.05 µs) |
+| 100k | 5.859 ms (95% CI 5.843 ms .. 5.876 ms) | 11.247 ms (95% CI 11.215 ms .. 11.282 ms) | 44.27 µs (95% CI 43.83 µs .. 44.85 µs) | 25.85 µs (95% CI 25.52 µs .. 26.29 µs) | 52.37 µs (95% CI 52.17 µs .. 52.63 µs) |
+| 1M | 66.118 ms (95% CI 66.028 ms .. 66.225 ms) | 126.595 ms (95% CI 126.246 ms .. 127.134 ms) | 79.37 µs (95% CI 78.22 µs .. 80.63 µs) | 69.51 µs (95% CI 66.98 µs .. 72.16 µs) | 85.61 µs (95% CI 84.83 µs .. 86.51 µs) |
 
-Host: Apple M1 Pro, 16.0 GiB, 10 logical CPUs, macOS 27.0 (arm64). rustc: rustc 1.100.1 (20ddd0171 2026-11-25). git: `5b6d524229d0`.
+Host: Apple M1 Pro, 16.0 GiB, 10 logical CPUs, macOS 27.0 (arm64). rustc: rustc 1.100.1 (20ddd0171 2026-11-25). git: `10d13a3f691e`.
 
 Reproduce:
 
