@@ -1,7 +1,7 @@
 //! Packrat: a vector tile server with a hand-built spatial index.
 //!
-//! Milestone 1 exposes the Hilbert-packed R-tree used for tile feature
-//! lookup. Later milestones add MVT encoding and HTTP serving (planned).
+//! The crate exposes the Hilbert-packed R-tree and the MVT tile encoder.
+//! HTTP serving is planned.
 //!
 //! # Example
 //!
@@ -27,8 +27,15 @@
 #![warn(missing_docs)]
 
 pub mod index;
+pub mod mvt;
+pub mod tile;
 
 pub use index::{
     hilbert_xy, BBox, BuildError, ItemId, PackedRTree, PackedRTreeBuilder, QueryIter, QueryScratch,
     DEFAULT_NODE_SIZE,
+};
+pub use mvt::{encode_tile, EncodeError};
+pub use tile::{
+    buffered_bounds, tile_bounds, Coord, Feature, Geometry, Layer, TileError, TileId, TileOptions,
+    Value, DEFAULT_BUFFER, DEFAULT_EXTENT, MAX_ZOOM, ORIGIN,
 };

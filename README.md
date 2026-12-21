@@ -31,14 +31,14 @@ System benchmarks against PostGIS and Martin arrive in milestone 4.
 ## Status
 
 - [x] Milestone 1: Index, property tests, criterion benches
-- [ ] Milestone 2: MVT encoder and decoder-oracle tests (planned)
+- [x] Milestone 2: MVT encoder and decoder-oracle tests
 - [ ] Milestone 3: HTTP server and TileJSON (planned)
 - [ ] Milestone 4: Benchmark harness against PostGIS and Martin (planned)
 - [ ] Milestone 5: Flamegraphs, README system results table, MapLibre demo page (planned)
 
 ## How it works
 
-The spatial index packs item bboxes in Hilbert order into flat nodes and answers AABB queries with an explicit stack. The planned tile path is ingest into EPSG:3857, index query, clip, quantize, then hand-rolled MVT, served over HTTP. Details live in [docs/](docs/).
+The spatial index packs item bboxes in Hilbert order into flat nodes and answers AABB queries with an explicit stack. `encode_tile` clips EPSG:3857 features to a buffered tile, quantizes them, and writes MVT v2.1 with a hand-rolled encoder. Index query and HTTP serving come later. Details live in [docs/](docs/).
 
 ## Quick start
 
@@ -53,7 +53,7 @@ python3 scripts/render_bench.py
 
 ## Correctness
 
-Property tests compare index hits to a brute-force closed AABB scan on random data, including empty, point, and edge-touching boxes. Planned: decode every encoded tile with a test decoder, and differential checks against `ST_AsMVT` for a fixed tile list.
+Property tests compare index hits to a brute-force closed AABB scan on random data, including empty, point, and edge-touching boxes. Encoded tiles are decoded with a committed prost oracle. Property tests compare clipped polygon area and line length to geo boolean-ops intersection. Differential checks against `ST_AsMVT` for a fixed tile list are still planned.
 
 ## Docs
 

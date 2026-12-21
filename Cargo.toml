@@ -15,7 +15,10 @@ path = "src/lib.rs"
 
 [dev-dependencies]
 criterion = "0.5"
+geo = "0.34.0"
 proptest = "1"
+prost = "0.14.6"
+prost-build = "0.14.6"
 rstar = "0.12"
 
 [[bench]]
