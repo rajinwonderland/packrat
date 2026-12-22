@@ -25,6 +25,10 @@ rstar = "0.12"
 name = "index"
 harness = false
 
+[[bench]]
+name = "encode"
+harness = false
+
 [profile.bench]
 lto = true
 codegen-units = 1
